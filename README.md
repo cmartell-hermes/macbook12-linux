@@ -165,10 +165,40 @@ Install [`scripts/sleep-config`](scripts/sleep-config) to
 - disables **XHC1** (USB) wake to prevent instant re-wake — idempotently,
   because writing a name to `/proc/acpi/wakeup` *toggles* it.
 
-Also install [`scripts/wifi-resume`](scripts/wifi-resume) (same directory) if
-you get dead Wi-Fi after resume — it turns off `power_save` on `wlp2s0` post-resume.
-(This is a common community snippet for brcmfmac resume issues, not original to
-this repo; adjust the interface name if yours differs.)
+### BCM4350 Wi-Fi stops responding after deep sleep on Linux 7.3.4
+
+On Manjaro `7.3.4-3-MANJARO`, this MacBook entered and exited S3, but
+`brcmfmac` then logged `Timeout on response for query command`. Wi-Fi scans
+failed, and later suspends could abort with `Timeout on response for entering
+D3 substate`. The interface still existed, so waiting for it or toggling Wi-Fi
+power save did not recover it.
+
+The [systemd drop-in](config/90-macbook-bcm4350-reprobe.conf) detaches only the
+matching Apple BCM4350 at PCI `0000:02:00.0` before suspend and reattaches it
+in `ExecStopPost`, after systemd thaws userspace. This is a workaround, not an
+upstream driver fix. It temporarily disconnects Wi-Fi during sleep and leaves
+other adapters and the deep-sleep hook alone.
+
+1. If you previously installed `/usr/lib/systemd/system-sleep/wifi-resume`,
+   disable it with `sudo chmod a-x /usr/lib/systemd/system-sleep/wifi-resume`.
+   Do not combine a polling variant of that hook with this drop-in: the adapter
+   is deliberately absent until after the sleep hooks finish.
+2. From this repository, install and reload:
+   ```sh
+   sudo install -Dm644 config/90-macbook-bcm4350-reprobe.conf \
+     /etc/systemd/system/systemd-suspend.service.d/90-macbook-bcm4350-reprobe.conf
+   sudo systemctl daemon-reload
+   ```
+3. Close and reopen the lid, then test actual connectivity. Check the detach
+   and reattach messages with `journalctl -b -u systemd-suspend.service`.
+
+Verified on a MacBook9,1 with two one-shot trials and one run using the
+installed drop-in. In the installed run, NetworkManager reconnected about
+four seconds after wake, and a ping reached the router. Disabling the old
+polling hook eliminated a roughly 20-second delay before userspace thawed.
+
+To roll back, remove the installed drop-in and run `sudo systemctl daemon-reload`.
+The [old power-save hook](scripts/wifi-resume) is retained for reference.
 
 ### Pitfalls that cost us debugging time
 
